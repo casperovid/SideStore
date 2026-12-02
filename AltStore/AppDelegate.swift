@@ -504,6 +504,54 @@ extension AppDelegate
         }
     }
 
+    // Developer Options → "Schedule Background Refresh ASAP": submits the real BGProcessingTask
+    // with no earliest date, replacing the pending +12 h request. iOS decides when it runs.
+    func scheduleRefreshJobASAP() -> Bool
+    {
+        guard let identifier = self.refreshTaskIdentifier else { return false }
+
+        let request = BGProcessingTaskRequest(identifier: identifier)
+        request.requiresNetworkConnectivity = true
+        request.requiresExternalPower = false
+        request.earliestBeginDate = nil
+
+        do {
+            try BGTaskScheduler.shared.submit(request)
+            NSLog("[SideStoreBGRefresh] submitted ASAP request")
+            return true
+        } catch {
+            NSLog("[SideStoreBGRefresh] ASAP submit failed: %@", String(describing: error))
+            return false
+        }
+    }
+
+    // Developer Options → "Simulate Background Launch in 15 s": waits 15 s (time to lock the phone),
+    // then calls BGTaskScheduler's private _simulateLaunchForTaskWithIdentifier:, which normally is
+    // only used from the Xcode debugger. Unverified whether iOS honours it outside a debugger.
+    func simulateRefreshTaskLaunchSoon() -> Bool
+    {
+        guard let identifier = self.refreshTaskIdentifier else { return false }
+        _ = self.scheduleRefreshJobASAP() // a pending request must exist for the simulated launch
+
+        let selector = NSSelectorFromString("_simulateLaunchForTaskWithIdentifier:")
+        guard BGTaskScheduler.shared.responds(to: selector) else {
+            NSLog("[SideStoreBGRefresh] simulate launch: selector not available")
+            return false
+        }
+
+        let box = RefreshOperationBox()
+        box.backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "SideStoreBGRefreshSimulate") {
+            box.endBackgroundTask()
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
+            NSLog("[SideStoreBGRefresh] simulate launch: calling (app state %ld)", UIApplication.shared.applicationState.rawValue)
+            _ = BGTaskScheduler.shared.perform(selector, with: identifier)
+            box.endBackgroundTask()
+        }
+        return true
+    }
+
     // Only refreshes apps. Fetching sources here crashed the app in the background on every run
     // (fatalError in BaseEntity.fetchRequest, reached from AppDelegate.fetchSources), so it is gone.
     private func runRefreshJob(box: RefreshOperationBox, completion: @escaping (Bool) -> Void)

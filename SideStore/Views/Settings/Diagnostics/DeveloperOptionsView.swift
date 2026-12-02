@@ -233,6 +233,38 @@ struct DeveloperOptionsView: View {
                             .padding(.horizontal, 16)
                             .frame(height: 50)
                         }
+
+                        divider
+
+                        SwiftUI.Button(action: { triggerScheduleBackgroundRefreshASAP() }) {
+                            HStack(spacing: 12) {
+                                Image(systemName: "clock.arrow.circlepath")
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundColor(.white)
+                                Text("Schedule Background Refresh ASAP")
+                                    .font(.system(size: 17, weight: .bold))
+                                    .foregroundColor(.white)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 16)
+                            .frame(height: 50)
+                        }
+
+                        divider
+
+                        SwiftUI.Button(action: { triggerSimulateBackgroundLaunch() }) {
+                            HStack(spacing: 12) {
+                                Image(systemName: "moon.zzz")
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundColor(.white)
+                                Text("Simulate Background Launch in 15 s")
+                                    .font(.system(size: 17, weight: .bold))
+                                    .foregroundColor(.white)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 16)
+                            .frame(height: 50)
+                        }
                     }
                     .background(Color.settingsRowBackground)
                     .cornerRadius(14)
@@ -727,6 +759,28 @@ struct DeveloperOptionsView: View {
         (UIApplication.shared.delegate as? AppDelegate)?.runRefreshJobNow()
         if let top = UIApplication.shared.topViewController() {
             let toastView = ToastView(text: "Background refresh started", detailText: "Same job as the nightly task. Result appears in View Refresh Attempts.")
+            toastView.show(in: top)
+        }
+        #endif
+    }
+
+    private func triggerScheduleBackgroundRefreshASAP() {
+        #if !os(tvOS)
+        let ok = (UIApplication.shared.delegate as? AppDelegate)?.scheduleRefreshJobASAP() ?? false
+        if let top = UIApplication.shared.topViewController() {
+            let toastView = ToastView(text: ok ? "Scheduled" : "Scheduling failed",
+                                      detailText: ok ? "iOS runs the real background task when it decides. Result appears in View Refresh Attempts." : "See the console log.")
+            toastView.show(in: top)
+        }
+        #endif
+    }
+
+    private func triggerSimulateBackgroundLaunch() {
+        #if !os(tvOS)
+        let ok = (UIApplication.shared.delegate as? AppDelegate)?.simulateRefreshTaskLaunchSoon() ?? false
+        if let top = UIApplication.shared.topViewController() {
+            let toastView = ToastView(text: ok ? "Lock the phone now" : "Simulate not available",
+                                      detailText: ok ? "Background launch is triggered in 15 seconds." : "See the console log.")
             toastView.show(in: top)
         }
         #endif
