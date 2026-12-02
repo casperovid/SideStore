@@ -18,7 +18,16 @@ import BackgroundTasks
 private final class RefreshOperationBox: @unchecked Sendable
 {
     var operation: BackgroundRefreshAppsOperation?
-    var failed = false
+    var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+
+    func endBackgroundTask()
+    {
+        DispatchQueue.main.async {
+            guard self.backgroundTaskID != .invalid else { return }
+            UIApplication.shared.endBackgroundTask(self.backgroundTaskID)
+            self.backgroundTaskID = .invalid
+        }
+    }
 }
 
 extension AppDelegate
@@ -464,18 +473,45 @@ extension AppDelegate
         // Queue the next run before doing anything else.
         self.scheduleRefreshProcessingTask(replaceExisting: true)
 
-        // Like the original background fetch: check sources for app updates (and notify)
-        // alongside refreshing apps. The task completes when both are done.
         let box = RefreshOperationBox()
-        let refreshEnabled = UserDefaults.standard.isBackgroundRefreshEnabled
-        if !refreshEnabled {
-            NSLog("[SideStoreBGRefresh] Background Refresh is off in SideStore settings; only checking sources")
-        }
-
         task.expirationHandler = { @Sendable in
             NSLog("[SideStoreBGRefresh] task expired before finishing")
             box.operation?.cancel()
             task.setTaskCompleted(success: false)
+        }
+
+        self.runRefreshJob(box: box) { success in
+            task.setTaskCompleted(success: success)
+        }
+    }
+
+    // Developer Options → "Run Background Refresh Now": runs exactly the same job as the
+    // nightly task, with ~30 s of background time so the phone can be locked right after tapping.
+    func runRefreshJobNow()
+    {
+        NSLog("[SideStoreBGRefresh] manual run started")
+
+        let box = RefreshOperationBox()
+        box.backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "SideStoreBGRefreshManual") {
+            NSLog("[SideStoreBGRefresh] manual run: background time expired before finishing")
+            box.operation?.cancel()
+            box.endBackgroundTask()
+        }
+
+        self.runRefreshJob(box: box) { success in
+            NSLog("[SideStoreBGRefresh] manual run done: %@", success ? "success" : "failure")
+            box.endBackgroundTask()
+        }
+    }
+
+    // Only refreshes apps. Fetching sources here crashed the app in the background on every run
+    // (fatalError in BaseEntity.fetchRequest, reached from AppDelegate.fetchSources), so it is gone.
+    private func runRefreshJob(box: RefreshOperationBox, completion: @escaping (Bool) -> Void)
+    {
+        guard UserDefaults.standard.isBackgroundRefreshEnabled else {
+            NSLog("[SideStoreBGRefresh] Background Refresh is off in SideStore settings; nothing to do")
+            completion(true)
+            return
         }
 
         Task { @MainActor in
@@ -483,49 +519,33 @@ extension AppDelegate
                 try await DatabaseManager.shared.start()
             } catch {
                 NSLog("[SideStoreBGRefresh] could not start database: %@", String(describing: error))
-                task.setTaskCompleted(success: false)
+                completion(false)
                 return
             }
 
-            let group = DispatchGroup()
-            group.enter()
-            if refreshEnabled { group.enter() }
+            let context = DatabaseManager.shared.persistentContainer.newBackgroundContext()
+            let installedApps = InstalledApp.fetchAppsForBackgroundRefresh(in: context)
+            NSLog("[SideStoreBGRefresh] %ld app(s) due for refresh", installedApps.count)
 
-            self.fetchSources { result in
-                if case .failure(let error) = result {
-                    NSLog("[SideStoreBGRefresh] fetching sources failed: %@", String(describing: error))
-                    box.failed = true
-                }
-                group.leave()
-            }
-
-            if refreshEnabled {
-                let context = DatabaseManager.shared.persistentContainer.newBackgroundContext()
-                let installedApps = InstalledApp.fetchAppsForBackgroundRefresh(in: context)
-                NSLog("[SideStoreBGRefresh] %ld app(s) due for refresh", installedApps.count)
-
-                do {
-                    box.operation = try AppManager.shared.backgroundRefresh(installedApps) { result in
-                        switch result {
-                        case .success(let results):
-                            let failures = results.filter { if case .failure = $0.value { return true } else { return false } }
-                            NSLog("[SideStoreBGRefresh] finished: %ld refreshed, %ld failed", results.count - failures.count, failures.count)
-                            if !failures.isEmpty { box.failed = true }
-                        case .failure(let error):
-                            NSLog("[SideStoreBGRefresh] finished with error: %@", String(describing: error))
-                            box.failed = true
-                        }
-                        group.leave()
+            do {
+                box.operation = try AppManager.shared.backgroundRefresh(installedApps) { result in
+                    var success = true
+                    switch result {
+                    case .success(let results):
+                        let failures = results.filter { if case .failure = $0.value { return true } else { return false } }
+                        NSLog("[SideStoreBGRefresh] finished: %ld refreshed, %ld failed", results.count - failures.count, failures.count)
+                        success = failures.isEmpty
+                    case .failure(let error):
+                        NSLog("[SideStoreBGRefresh] finished with error: %@", String(describing: error))
+                        success = false
                     }
-                } catch {
-                    NSLog("[SideStoreBGRefresh] could not start refresh: %@", String(describing: error))
-                    box.failed = true
-                    group.leave()
+                    // Keeps the context the apps came from alive until the refresh is done.
+                    _ = context
+                    DispatchQueue.main.async { completion(success) }
                 }
-            }
-
-            group.notify(queue: .main) {
-                task.setTaskCompleted(success: !box.failed)
+            } catch {
+                NSLog("[SideStoreBGRefresh] could not start refresh: %@", String(describing: error))
+                completion(false)
             }
         }
     }

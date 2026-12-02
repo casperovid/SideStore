@@ -212,6 +212,32 @@ struct DeveloperOptionsView: View {
                     .cornerRadius(14)
                 }
                 
+                // Section: Background Refresh (autorefresh fork)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("BACKGROUND REFRESH")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(Color.white.opacity(0.6))
+                        .padding(.horizontal, 16)
+
+                    VStack(spacing: 0) {
+                        SwiftUI.Button(action: { triggerBackgroundRefreshNow() }) {
+                            HStack(spacing: 12) {
+                                Image(systemName: "play.circle")
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundColor(.white)
+                                Text("Run Background Refresh Now")
+                                    .font(.system(size: 17, weight: .bold))
+                                    .foregroundColor(.white)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 16)
+                            .frame(height: 50)
+                        }
+                    }
+                    .background(Color.settingsRowBackground)
+                    .cornerRadius(14)
+                }
+
                 // Section 2: Database Options
                 VStack(alignment: .leading, spacing: 8) {
                     Text("DATABASE OPTIONS")
@@ -696,6 +722,16 @@ struct DeveloperOptionsView: View {
         }
     }
     
+    private func triggerBackgroundRefreshNow() {
+        #if !os(tvOS)
+        (UIApplication.shared.delegate as? AppDelegate)?.runRefreshJobNow()
+        if let top = UIApplication.shared.topViewController() {
+            let toastView = ToastView(text: "Background refresh started", detailText: "Same job as the nightly task. Result appears in View Refresh Attempts.")
+            toastView.show(in: top)
+        }
+        #endif
+    }
+
     private func triggerReloadAllWidgets() {
         #if !os(tvOS)
         WidgetCenter.shared.reloadAllTimelines()
